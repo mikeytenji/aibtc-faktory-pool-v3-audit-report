@@ -1,0 +1,12 @@
+mint (ok true)
+mint (ok true)
+mint atk sbtc (ok true)
+mint atk tok (ok true)
+direct token transfer 0 (err u3)
+init extra=0 (err u3)
+init extra=1 (ok true)
+reserves { lp-supply: u5000000, sbtc: u5000000, token: u5000001 }
+sell 1 token unit (err u3)
+buy 1 sat (err u3)
+sell 0 (err u3)
+buy 0 (err u3)
