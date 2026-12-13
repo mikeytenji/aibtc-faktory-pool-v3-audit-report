@@ -1,0 +1,30 @@
+deploy pausable-token: (ok true)
+mint sbtc (ok true)
+mint tok (ok true)
+mint sbtc (ok true)
+mint tok (ok true)
+initialize-pool seed=5M extra=0 (ok true)
+LP add-liquidity 5M (ok { lp: u5000000, sbtc: u5000000, token: u5000001 })
+reserves: { lp-supply: u10000000, sbtc: u10000000, token: u10000002 }
+LP balance: (ok u5000000)
+pool sBTC balance: (ok u10000000)
+
+--- F1: deployer tries to halt trading (gate on, core revoked) ---
+set-gated true (ok true)
+revoke core caller (ok true)
+is-gated: true
+wallet buy 100k sats (still works, no pause exists) (ok { amount-in: u100000, amount-out: u98617, fee: u100, in-after-rebate: u99600 })
+wallet sell 100k token (still works) (ok { amount-in: u100000, amount-out: u100585, fee: u100, in-after-rebate: u99700 })
+wallet add-liquidity 100k LP (still works, ungated) (ok { lp: u100000, sbtc: u99993, token: u100014 })
+
+--- F2: token paused -> LP cannot exit sBTC leg ---
+pause token (ok true)
+remove-liquidity all LP (expect abort on token leg) (err u423)
+LP balance after failed remove (burn reverted): (ok u5100000)
+pool sBTC balance (stuck): (ok u10099208)
+reserves: { lp-supply: u10100000, sbtc: u10099208, token: u10101399 }
+buy while token paused (abort) (err u423)
+sell while token paused (abort) (err u423)
+unpause token (ok true)
+remove-liquidity after unpause (works again) (ok { lp: u5100000, sbtc: u5099600, token: u5100706 })
+final reserves: { lp-supply: u5000000, sbtc: u4999608, token: u5000693 }
