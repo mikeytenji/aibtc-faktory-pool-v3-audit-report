@@ -1,0 +1,20 @@
+deploy pausable-token: (ok true)
+{ lp: u5000000, pool-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.faktory-pool-v3, reserves: { lp-supply: u5000000, sbtc: u5000000, token: u5000000 }, sbtc: u5000000, sender: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, token: u5000000, type: "add-liquidity" } (faktory-pool-v3:202)
+{ extra-token: u1, lp-locked: u5000000, pool-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.faktory-pool-v3, reserves: { lp-supply: u5000000, sbtc: u5000000, token: u5000001 }, sbtc-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.mock-sbtc, seed: u5000000, sender: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, token-asset: "pausable-token", token-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.pausable-token, type: "initialize-pool" } (faktory-pool-v3:359)
+initialize-pool seed=5M extra=1 (ok true)
+{ lp: u5000000, pool-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.faktory-pool-v3, reserves: { lp-supply: u10000000, sbtc: u10000000, token: u10000002 }, sbtc: u5000000, sender: 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5, token: u5000001, type: "add-liquidity" } (faktory-pool-v3:202)
+LP add-liquidity 5M (ok { lp: u5000000, sbtc: u5000000, token: u5000001 })
+reserves: { lp-supply: u10000000, sbtc: u10000000, token: u10000002 }
+LP sBTC claim (floor quote): { lp: u5000000, sbtc: u5000000, token: u5000001 }
+pause token (ok true)
+remove all LP, min-sbtc=u0 min-token=u0 (forfeit token leg; still abort) (err u423)
+remove 1 LP unit, min u0/u0 (still abort) (err u423)
+add-liquidity while paused (abort) (err u423)
+buy while paused (abort) (err u423)
+sell while paused (abort) (err u423)
+LP balance (burn reverted): (ok u5000000)
+pool sBTC balance (locked): (ok u10000000)
+unpause token (ok true)
+{ lp: u5000000, pool-contract: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.faktory-pool-v3, reserves: { lp-supply: u5000000, sbtc: u5000000, token: u5000001 }, sbtc: u5000000, sender: 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5, token: u5000001, type: "remove-liquidity" } (faktory-pool-v3:246)
+remove all LP after unpause (works) (ok { lp: u5000000, sbtc: u5000000, token: u5000001 })
+final reserves: { lp-supply: u5000000, sbtc: u5000000, token: u5000001 }
