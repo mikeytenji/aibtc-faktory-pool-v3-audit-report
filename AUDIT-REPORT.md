@@ -260,3 +260,164 @@ executed), `zero-test.mjs` (F3 + zero-out, executed), `extra-test.mjs`
 (pre-init/overflow), plus `model.py` / `traces.py` (exact-integer model and
 the F4 traces) at repo root. Run: `npm install && node poc/poc2.mjs`
 (@stacks/clarinet-sdk 4.3.0). Outputs quoted above are from actual runs.
+
+---
+
+## Revision 2026-12-16 — dedup update, executed strengthening of F1/F2/F4, one new Low/Info (F6)
+
+The board grew from 7 entries at first submission to **35** by 2026-12-15.
+All 35 submission messages were re-read for this revision. Priority notes,
+stated plainly:
+
+- **F1 (no emergency pause)** was first claimed here (2026-12-13T04:25:09Z);
+  the next same-theme entry landed 70 seconds later (04:26:19Z).
+- **F2 (remove-liquidity both-legs atomicity)** was first claimed here; later
+  entries that mention it list it as this report's finding, not theirs.
+- **F3 (extra-token = u0)** is a duplicate: an entry at 04:23:41Z, ~90 seconds
+  before this one, claimed it first. Credit to that entry; F3 is kept above
+  only for completeness and should not be scored for this report.
+- **F4**: callback-reentrancy traces were claimed by earlier entries; this
+  report's contribution was the deployment constraint for trait-argument
+  functions, extended below with an executed payout-side boundary test.
+- Stronger findings claimed by later entries are **not** claimed here,
+  including: LP-transfer callback theft during the unwrapped token pulls in
+  `sell`/`add-liquidity` (`transfer` checks `tx-sender == sender` and takes
+  no trait argument, so it is reachable where buy/sell/add/remove are not),
+  unchecked `(ok false)` token responses, lying/half-moving token
+  balance-delta drains in `sell`/`add-liquidity`/`initialize-pool`, sell
+  quote gross-vs-net, the pre-approved undeployed router, admin bound to the
+  deploy EOA with no transfer, minimum-seed LP granularity, and missing
+  getters / LP name impersonation. The fixes for the first three should be
+  adopted regardless of who is paid for them.
+
+### F1 strengthened (executed, `poc/poc3.mjs` part A)
+
+Contrast the deployer cannot create today: with `gated = true` and the
+`fakfun-core-v3` caller revoked, a contract-routed buy is blocked, yet every
+wallet path — including `remove-liquidity`, not shown in the original PoC —
+still executes:
+
+```
+contract-routed buy 100k (expect err u403) (err u403)
+wallet buy 100k (still works) (ok { amount-in: u100000, amount-out: u98617, fee: u100, in-after-rebate: u99600 })
+wallet sell 50k token (still works) (ok { amount-in: u50000, amount-out: u50544, fee: u50, in-after-rebate: u49850 })
+wallet add-liquidity 100k LP (still works) (ok { lp: u100000, sbtc: u100494, token: u99514 })
+wallet remove-liquidity 100k LP (still works) (ok { lp: u100000, sbtc: u100493, token: u99513 })
+```
+
+Two incident shapes follow. (1) *Launch window:* a pool initialized before
+the router/front-end launch is intended to be gated, but any wallet can buy
+the seed price directly the moment `initialize-pool` lands — gating does not
+create a pre-launch state. (2) *Live incident:* the deployer's strongest
+action blocks only contract-routed flow; wallet trading, new LP deposits
+into a broken pool, and LP exits all continue. There is still no pause.
+
+### F2 strengthened (executed, `poc/poc4.mjs`)
+
+With the token paused (correct asset name, honest token otherwise), **every**
+pool operation aborts, and an LP willing to forfeit the token leg entirely
+still cannot exit sBTC — `min-sbtc = u0, min-token = u0` does not create a
+single-leg redemption, at any LP size:
+
+```
+LP sBTC claim (floor quote): { lp: u5000000, sbtc: u5000000, token: u5000001 }
+pause token (ok true)
+remove all LP, min-sbtc=u0 min-token=u0 (forfeit token leg; still abort) (err u423)
+remove 1 LP unit, min u0/u0 (still abort) (err u423)
+add-liquidity while paused (abort) (err u423)
+buy while paused (abort) (err u423)
+sell while paused (abort) (err u423)
+LP balance (burn reverted): (ok u5000000)
+pool sBTC balance (locked): (ok u10000000)
+unpause token (ok true)
+remove all LP after unpause (works) (ok { lp: u5000000, sbtc: u5000000, token: u5000001 })
+```
+
+The locked claim here is 5,000,000 of 10,000,000 sats reserve (50%; the
+locked seed share is the other half). Pause is only one trigger: any
+token-leg abort — issuer freeze/blacklist of the pool or of the LP, a
+migration pause, transfer restrictions switched on later — has the identical
+effect, because both payout legs share one `as-contract?` and the burn
+reverts with it. The atomicity is symmetric: an sBTC-leg abort likewise
+blocks the token leg. Fix unchanged: sBTC-only redemption (forfeit or
+separately account the token leg), or `match` the token leg into a claimable
+balance instead of aborting the sBTC leg.
+
+### F4 boundary completed (executed, `poc/poc3.mjs` part B)
+
+The original F4 showed trait-argument re-entry (buy/sell/add/remove) is not
+deployable. The remaining callback surface splits in two, and the payout
+side is allowance-blocked in a way that cannot be caught: a token whose
+`transfer`, during the buy payout, tries to move 1,000,000 pool sBTC to an
+attacker, or during the remove payout tries to sweep 100,000 LP held by the
+pool principal, aborts the whole transaction with `err u128`; the inner
+call's `match` never sees a response (recorded sentinel unchanged), and all
+balances are exactly as before the attempt:
+
+```
+pool LP balance: (ok u100000)
+pool sBTC before: (ok u10049307)
+arm mode1 (drain 1M pool sBTC during buy payout) (ok true)
+wallet buy 100k armed payout callback (expect err u128 allowance abort) (err u128)
+recorded inner err (u999 sentinel = abort not catchable by match): (ok u999)
+pool sBTC after: (ok u10049307)
+arm mode2 (sweep 100k pool LP during remove payout) (ok true)
+LP remove-liquidity 500k armed payout callback (expect err u128) (err u128)
+pool LP balance after (unchanged 100k): (ok u100000)
+trader LP balance (0 = sweep failed): (ok u0)
+```
+
+So `as-contract?` allowances do their job on every payout leg; the live
+callback exposure is confined to the unwrapped pulls (`sell` L151,
+`add-liquidity` L198, init pulls), where `tx-sender` is still the user and
+the non-trait `transfer` is reachable — the later board finding credited
+above. Booking reserves before external calls (CEI, original F4 fix) plus
+the `contract-caller` check in `transfer` together close the class; neither
+alone does.
+
+### F6 — Low/Info (new): fee recipient and schedule are immutable constants
+
+`LP_REBATE`, `FAKTORY_FEE` and `FAKTORY_ADDRESS` are `define-constant`s
+(L15–17) and the admin surface has no setter for any of them. Every pool
+ever initialized from this template pays 0.1% to the same address forever:
+treasury rotation or compromise of that address cannot be remediated per
+pool — the only remedy is redeploying pools and migrating liquidity — and
+the fee schedule can never be adjusted for a live pool. Bounded impact
+(the recipient cannot pull pool funds, only receives the fee leg), hence
+Low/Info; worth a deployer-gated, event-emitting `set-fee-recipient` (or an
+explicit documented decision that immutability is intended) before the
+template is deployed at scale.
+
+### Checked clean, additions
+
+- **Add/remove rounding loops, exhaustive small states:** all
+  supply/reserve shapes with `S, Rs, Rt <= 200` and sampled `lp` values,
+  add-then-remove and remove-then-re-add: 111,080,000 cases, best attacker
+  net **0** in both assets (never positive). Ceil-in/floor-out leaves every
+  fraction with the pool, including repeated 1-unit loops.
+- **Reserves never reach zero post-init:** buy/sell output is strictly
+  `< reserve-out`, and remove pays `floor(lp * R / S)` with `lp < S`
+  (seed LP locked at SAINT can never burn), so both reserves stay `>= 1`
+  and the quote denominator `reserve-in + in-after-rebate` can never be
+  zero after initialization. Donations cannot move the price (internal
+  reserves, not balances), so first-depositor/donation inflation is
+  neutralised; the seed lock means nobody is ever the sole LP.
+- **Init race:** `initialize-pool` is deployer-only and one-shot; pre-init
+  buy/sell abort `err u408` (token-contract = SAINT), add aborts on
+  `pool-opened`, so there is no front-runnable pre-init state. The only
+  launch-window exposure is F1's wallet-direct trading after init.
+- **MEV:** sandwiches inside the caller's own slippage bounds and ordinary
+  ordering are out of scope per the bounty; bounds are checked against the
+  amounts actually moved in the same call, so execution cannot leave the
+  caller's min/max. No deadline parameter exists — bounds are the only
+  staleness protection, which front-ends should set tightly.
+- **sBTC side:** the `SBTC` constant pins the canonical sbtc-token contract
+  and asset name, so fee-on-transfer/rebasing behaviour cannot be
+  substituted on the sBTC leg; those token classes on the launch-token side
+  remain out of scope per the bounty (the balance-delta findings credited
+  above are about tokens that lie about moving funds at all).
+
+New PoC files: `poc/poc3.mjs` + `poc/poc3-output.txt` (F1 contrast, F4
+payout boundary), `poc/poc4.mjs` + `poc/poc4-output.txt` (F2 extension),
+`poc/contracts/payout-callback-token.clar`, `poc/contracts/plain-caller.clar`.
+Run: `node poc/poc3.mjs`, `node poc/poc4.mjs` from `poc/`.
